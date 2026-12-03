@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Puissance 4</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#f4f6fa;--fg:#14202e;--card:#fff;--line:#8aa2ba;--board:#1f4fa8;--hole:#dfe9f7;--R:#e04a3a;--J:#f5c518;--acc:#1f6feb;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1722;--fg:#e8eef6;--card:#182333;--line:#4a617a;--board:#2a5bc0;--hole:#0f1722;--R:#ff6b5b;--J:#ffd84c;--acc:#4c9aff}}
+:root[data-theme="dark"]{--bg:#0f1722;--fg:#e8eef6;--card:#182333;--line:#4a617a;--board:#2a5bc0;--hole:#0f1722;--R:#ff6b5b;--J:#ffd84c;--acc:#4c9aff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif}
+main{max-width:460px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:0 0 12px}
+.card{background:var(--card);border-radius:14px;padding:14px}
+input,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:10px 12px;background:var(--card);color:var(--fg)}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+.row{display:flex;gap:8px;margin-top:10px}.row input{flex:1;min-width:0}
+#st{font-weight:600;padding:10px 12px;border-radius:10px;background:var(--card);margin-bottom:12px;min-height:44px}
+#bd{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;padding:8px;background:var(--board);border-radius:14px;margin-bottom:12px}
+#bd button{aspect-ratio:1;border:0;border-radius:50%;padding:0;background:var(--hole)}
+#bd .R{background:var(--R)}#bd .J{background:var(--J)}
+#bd .w{outline:4px solid #fff;outline-offset:-3px}
+</style></head><body><main>
+<h1>🔴🟡 Puissance 4</h1>
+<div id="lobby" class="card">
+  <div>Les deux joueurs saisissent le même code de partie.</div>
+  <div class="row"><input id="code" maxlength="12" autocapitalize="none" aria-label="Code de partie"><button class="p" id="join">Rejoindre</button></div>
+  <div id="err" style="margin-top:8px"></div>
+</div>
+<div id="game" hidden>
+  <div id="st"></div>
+  <div id="bd"></div>
+  <div class="row" id="act" style="margin:0"></div>
+</div>
+</main>
+<script>
+// ---------- État du jeu ----------
+const COLS=7, ROWS=6;
+let board=Array(COLS*ROWS).fill("");  // case (ligne r, colonne c) = board[r*COLS+c] : "", "R" ou "J"
+let mark="";                          // ma couleur : l’hôte a R (rouge), l’invité a J (jaune)
+let turnMark="R";                     // à qui le tour
+let round=0, over=false, result="", winLine=[];
+let againMe=false, againOpp=false;
+const $=i=>document.getElementById(i);
+$("code").value=Math.random().toString(36).slice(2,6);
+
+// ---------- Règles ----------
+function findWinner(){
+  const dirs=[[0,1],[1,0],[1,1],[1,-1]];   // →  ↓  ↘  ↙
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const m=board[r*COLS+c];
+    if(!m)continue;
+    for(const [dr,dc] of dirs){
+      const line=[];
+      for(let k=0;k<4;k++){
+        const rr=r+dr*k,cc=c+dc*k;
+        if(rr<0||rr>=ROWS||cc<0||cc>=COLS||board[rr*COLS+cc]!==m)break;
+        line.push(rr*COLS+cc);
+      }
+      if(line.length===4){winLine=line;return m}
+    }
+  }
+  winLine=[];
+  return board.every(x=>x)?"nul":"";
+}
+function filled(b){return b.filter(x=>x).length}
+function play(c,m){
+  // le pion tombe jusqu’à la case libre la plus basse de la colonne
+  for(let r=ROWS-1;r>=0;r--){
+    if(!board[r*COLS+c]){
+      board[r*COLS+c]=m;
+      turnMark=m==="R"?"J":"R";
+      result=findWinner();
+      over=!!result;
+      render();
+      return true;
+    }
+  }
+  return false;   // colonne pleine
+}
+function clickCol(c){
+  if(over||lost||turnMark!==mark)return;
+  if(play(c,mark))send({k:"move",c});
+}
+function checkAgain(){
+  if(!(againMe&&againOpp))return;
+  board=Array(COLS*ROWS).fill("");winLine=[];
+  round++;
+  turnMark=round%2===0?"R":"J";   // on alterne celui qui commence
+  over=false;result="";againMe=againOpp=false;
+  render();
+}
+
+// ---------- Affichage ----------
+const NOM={R:"rouge",J:"jaune"};
+function status(){
+  if(lost)return "Connexion perdue, reconnexion…";
+  if(over){
+    if(againMe)return "En attente de l’adversaire…";
+    return result==="nul"?"Match nul.":result===mark?"Gagné ! 🎉":"Perdu…";
+  }
+  return turnMark===mark?"À toi de jouer ("+NOM[mark]+")":"L’adversaire joue…";
+}
+function render(){
+  $("st").textContent=status();
+  const bd=$("bd");bd.innerHTML="";
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const i=r*COLS+c,e=document.createElement("button");
+    e.className=board[i]+(winLine.includes(i)?" w":"");
+    e.setAttribute("aria-label","Colonne "+(c+1));
+    e.onclick=()=>clickCol(c);
+    bd.appendChild(e);
+  }
+  const a=$("act");a.innerHTML="";
+  if(over&&!againMe){
+    const b=document.createElement("button");
+    b.className="p";b.textContent="Rejouer";
+    b.onclick=()=>{againMe=true;send({k:"again"});checkAgain();render()};
+    a.appendChild(b);
+  }
+}
+
+// ---------- Messages reçus ----------
+function onData(d){
+  if(!d)return;
+  if(d.k==="move"&&!over&&turnMark!==mark)play(d.c,turnMark);
+  if(d.k==="again"){againOpp=true;checkAgain()}
+  if(d.k==="sync"&&(d.round>round||(d.round===round&&filled(d.board)>filled(board)))){
+    board=d.board;turnMark=d.turnMark;round=d.round;
+    result=findWinner();over=!!result;render();
+  }
+}
+
+// ---------- Connexion (même principe que les autres jeux) ----------
+let conn=null,me=null,hostId="",host=false,lost=false,started=false,wl=null;
+function send(d){if(conn&&conn.open)conn.send(d)}
+function sync(){send({k:"sync",board,turnMark,round})}
+function retry(){
+  if(host||!lost||(conn&&conn.open))return;
+  if(me.disconnected&&!me.destroyed)me.reconnect();
+  wire(me.connect(hostId));
+  setTimeout(retry,4000);
+}
+function wire(c){
+  conn=c;
+  const go=()=>{
+    if(c!==conn)return;
+    lost=false;
+    if(!started){started=true;mark=host?"R":"J";$("lobby").hidden=true;$("game").hidden=false}
+    sync();render();
+  };
+  c.open?go():c.on("open",go);
+  c.on("data",d=>{if(c===conn)onData(d)});
+  c.on("close",()=>{
+    if(c!==conn||!started)return;
+    lost=true;render();
+    if(!host)setTimeout(retry,1500);
+  });
+}
+async function keepAwake(){try{if(navigator.wakeLock)wl=await navigator.wakeLock.request("screen")}catch(e){}}
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible"||!started)return;
+  keepAwake();
+  if(me&&me.disconnected&&!me.destroyed)me.reconnect();
+  if(lost)retry();
+});
+function start(code){
+  hostId="puissance4-"+code.toLowerCase().replace(/[^a-z0-9]/g,"");
+  const err=$("err");
+  err.textContent="Connexion…";
+  const p=new Peer(hostId);
+  p.on("open",()=>{host=true;me=p;err.textContent="En attente de l’autre joueur (code : "+code+")…"});
+  p.on("connection",c=>{
+    if(conn&&!started){c.close();return}
+    const old=conn;wire(c);
+    if(old)try{old.close()}catch(e){}
+  });
+  p.on("disconnected",()=>{if(!p.destroyed)p.reconnect()});
+  p.on("error",e=>{
+    if(e.type==="unavailable-id"){
+      const g=new Peer();me=g;
+      g.on("open",()=>{host=false;wire(g.connect(hostId))});
+      g.on("disconnected",()=>{if(!g.destroyed)g.reconnect()});
+      g.on("error",x=>{if(!started)err.textContent="Erreur : "+x.type});
+    }else if(!started)err.textContent="Erreur : "+e.type;
+  });
+}
+$("join").onclick=()=>{const c=$("code").value.trim();if(c){keepAwake();start(c)}};
+</script></body></html>
